@@ -21,6 +21,10 @@
 # for that version already exists in CHANGELOG.md (e.g. you ran this before without
 # tagging), it is replaced in place rather than duplicated.
 #
+# If CHANGELOG.md already has a "## [Unreleased]" section, it is the base of the
+# release: Claude keeps its bullets, adds only the changes it misses, and the
+# section is turned into the "## [x.y.z] - date" entry in place.
+#
 # With --release it also commits CHANGELOG.md, creates the release tag, and
 # pushes the commit and tag to origin. When uncommitted changes are included
 # (the default), the release commit bundles all your working-tree changes
@@ -197,10 +201,10 @@ fi
 
 # --- Gather context for Claude -----------------------------------------------
 
-# In --unreleased mode, capture the current "## [Unreleased]" body (if any) so
-# Claude can merge the new changes into it and de-duplicate, rather than restate.
+# Capture the current "## [Unreleased]" body (if any) so Claude merges the new
+# changes into it and de-duplicates, rather than restating them.
 EXISTING_UNRELEASED=""
-if [ "$UNRELEASED" -eq 1 ] && [ -f "$CHANGELOG_FILE" ]; then
+if [ -f "$CHANGELOG_FILE" ]; then
   EXISTING_UNRELEASED=$(awk '
     /^##[[:space:]]*\[[Uu]nreleased\]/ { inblock=1; next }
     inblock && /^##[[:space:]]*\[/ { inblock=0 }
@@ -224,7 +228,7 @@ context=$(
     printf '\n=== Full diff (all changes since %s) ===\n' "$PREV_REF"
     git diff "$DIFF_SPEC"
   fi
-  if [ "$UNRELEASED" -eq 1 ] && [ -n "$EXISTING_UNRELEASED" ]; then
+  if [ -n "$EXISTING_UNRELEASED" ]; then
     printf '\n=== Existing [Unreleased] section (merge new changes into THIS; keep its bullets, de-duplicate) ===\n'
     printf '%s\n' "$EXISTING_UNRELEASED"
   fi
@@ -273,6 +277,11 @@ Do two things:
    describing a notable or user-facing change. Match the terse, descriptive tone
    of the existing changelog shown in the input. Omit pure internal refactors
    with no observable effect unless there is nothing else to report.
+
+   If an existing "[Unreleased]" section is provided, it is the draft of this
+   release: keep its bullets and their wording, check them against the commits
+   and diff, add only the changes it misses, and de-duplicate — do not restate a
+   change that is already listed.
 
 Output EXACTLY in this format and nothing else:
 BUMP: <patch|minor>
@@ -466,11 +475,15 @@ if [ ! -f "$CHANGELOG_FILE" ]; then
     printf '\n'
   } > "$CHANGELOG_FILE"
   echo "Created $CHANGELOG_FILE with the new entry."
-elif [ "$UNRELEASED" -eq 1 ] && grep -qE '^##[[:space:]]*\[[Uu]nreleased\]' "$CHANGELOG_FILE"; then
+elif grep -qE '^##[[:space:]]*\[[Uu]nreleased\]' "$CHANGELOG_FILE"; then
   # Replace the existing [Unreleased] section in place (header through the line
-  # before the next "## [" version) with the edited, merged entry.
+  # before the next "## [" version) with the edited entry — in a release run this
+  # turns it into the version section. A stale section of the same version (from
+  # an earlier untagged run) is dropped, so the version is not listed twice.
+  ver=""
+  [ "$UNRELEASED" -eq 0 ] && ver="$FINAL_VERSION"
   newfile=$(mktemp /tmp/git-changelog-new.XXXXXX)
-  awk -v entryfile="$entryfile" '
+  awk -v entryfile="$entryfile" -v ver="$ver" '
     /^##[[:space:]]*\[[Uu]nreleased\]/ && !done {
       while ((getline line < entryfile) > 0) print line
       print ""
@@ -478,13 +491,18 @@ elif [ "$UNRELEASED" -eq 1 ] && grep -qE '^##[[:space:]]*\[[Uu]nreleased\]' "$CH
       done = 1
       next
     }
+    ver != "" && index($0, "## [" ver "]") == 1 { skip = 1; next }
     skip && /^##[[:space:]]*\[/ { skip = 0 }
     skip { next }
     { print }
   ' "$CHANGELOG_FILE" > "$newfile"
   cat "$newfile" > "$CHANGELOG_FILE"
   rm -f "$newfile"
-  echo "Updated the [Unreleased] section in $CHANGELOG_FILE."
+  if [ "$UNRELEASED" -eq 1 ]; then
+    echo "Updated the [Unreleased] section in $CHANGELOG_FILE."
+  else
+    echo "Turned the [Unreleased] section into [$FINAL_VERSION] in $CHANGELOG_FILE."
+  fi
 elif [ -n "$FINAL_VERSION" ] && grep -qF "## [$FINAL_VERSION]" "$CHANGELOG_FILE"; then
   # A section for this exact version already exists (e.g. the tool was run before
   # without tagging, then re-run keeping the same version). Replace that section in

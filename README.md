@@ -279,12 +279,17 @@ type. If a section for that version is already in `CHANGELOG.md` (e.g. you ran t
 tool earlier without tagging and re-run it keeping the same version), the existing
 section is **replaced in place** instead of being duplicated.
 
+If `CHANGELOG.md` already has a `## [Unreleased]` section, it is the base of the
+release: Claude keeps its bullets and wording, adds only the changes it misses, and
+the section is **turned into** the `## [x.y.z] - date` entry in place — no second
+copy of the changes above a leftover `[Unreleased]`.
+
 Pass `--unreleased` (`-u`) to skip the version step entirely: instead of a
 `## [x.y.z] - date` entry, the changes are drafted into a `## [Unreleased]` section
 at the top of the changelog. If that section already exists, Claude **merges** the
 new bullets into it and **de-duplicates**, so running it repeatedly as you work
 converges instead of restating everything. Use it to accumulate notes between
-releases; cut the real versioned entry later with a normal run. Cannot be combined
+releases; a normal run later turns that section into the versioned entry. Cannot be combined
 with `--release`.
 
 With `--release` it also commits `CHANGELOG.md`, creates the release tag (mirroring
