@@ -14,6 +14,7 @@ A collection of small shell utilities.
 | [git-commit-msg](#git-commit-msg) | Generate a commit message from staged changes using Claude |
 | [git-autocommit](#git-autocommit) | Split all working-tree changes into atomic commits using Claude; review the plan, then commit |
 | [git-changelog](#git-changelog) | Draft the next CHANGELOG entry and version bump (patch/minor) using Claude; optionally release it |
+| [git-ai-rebase](#git-ai-rebase) | Rebase a branch onto another and let Claude resolve the conflicts |
 | [git-released-in](#git-released-in) | Report which release tag a commit was first shipped in |
 | [neon2json](#neon2json) | Convert NEON (Nette Object Notation) to JSON, for LLMs and tools that don't speak NEON |
 | [dpush](#dpush) | Push files and directories to a remote host at the same absolute path, from the shell or the file manager |
@@ -368,6 +369,72 @@ Opening editor — adjust the version/date and entries, save to continue (empty 
 
 ```sh
 ln -s "$PWD/git-changelog" ~/.local/bin/git-changelog
+```
+
+---
+
+## git-ai-rebase
+
+**Rebase a branch onto another and let Claude resolve the conflicts.**
+
+The script runs the rebase itself and calls Claude only when a commit stops on
+conflicts. Claude runs headless (`claude -p`) for that one commit. It may read and
+edit files, run `git add`/`git rm` and read-only git commands, and nothing else:
+it cannot continue, skip or abort the rebase, commit, reset or push.
+
+After each resolution the script checks that no unmerged paths and no conflict
+markers are left, then continues. A commit that becomes empty after the
+resolution is skipped. If Claude fails or leaves a conflict, the script aborts the
+rebase and the branch stays exactly as it was. Nothing is pushed.
+
+`<onto>` is used as given: `master` is the local branch. To rebase onto the remote
+state, fetch first and pass `origin/master`. When you name a branch other than the
+current one, the script switches back to your original checkout at the end.
+
+### Usage
+
+```
+git-ai-rebase <onto> [<branch>]
+git-ai-rebase [-h|--help]
+```
+
+### Examples
+
+```sh
+git-ai-rebase master                    # rebase the current branch onto master
+git-ai-rebase master fix-some-branch    # rebase fix-some-branch onto master
+git-ai-rebase origin/master             # rebase onto the fetched remote master
+```
+
+### Example output
+
+```sh
+$ git-ai-rebase master
+Rebasing feature (11c11d27a112) onto master...
+CONFLICT (content): Merge conflict in modules.py
+...
+[1/2] Conflict in: c3bb77a feature: register billing module
+  modules.py
+Asking Claude to resolve it...
+The base commit (search module) and the replayed commit (billing module) both add
+an entry after "auth". They are independent, so I kept both and staged the file.
+[detached HEAD 2ab0948] feature: register billing module
+Rebasing (2/2)Successfully rebased and updated refs/heads/feature.
+
+Done — feature rebased onto master: 11c11d27a112 -> 2ec0a4b2224d
+Review:  git range-diff master 11c11d27a112… feature
+Undo:    git branch -f feature 11c11d27a112…
+```
+
+### Requirements
+
+- `git`
+- `claude` — Claude CLI (`npm install -g @anthropic-ai/claude-code` or see [claude.ai/code](https://claude.ai/code))
+
+### Install
+
+```sh
+ln -s "$PWD/git-ai-rebase" ~/.local/bin/git-ai-rebase
 ```
 
 ---

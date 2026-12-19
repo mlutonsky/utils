@@ -1,0 +1,224 @@
+#!/bin/bash
+# git-ai-rebase — rebase a branch onto another and let Claude resolve conflicts
+#
+# Rebases <branch> (default: the current branch) onto <onto>. The script drives
+# the rebase itself; Claude is called only when a commit stops on conflicts. It
+# runs headless (claude -p), may only read and edit files and run git add/rm and
+# read-only git commands, and resolves and stages that one commit. The script
+# then checks that no unmerged paths or conflict markers are left and continues
+# the rebase. A commit that becomes empty after the resolution is skipped.
+#
+# If anything goes wrong (Claude fails, leaves a conflict or a conflict marker,
+# the rebase stops for another reason), the rebase is aborted and the branch is
+# left exactly as it was. Nothing is ever pushed.
+#
+# <onto> is used as given: "master" is the local master; pass "origin/master"
+# after a fetch to rebase onto the remote one. When <branch> is not the current
+# branch, the script switches back to the original checkout at the end.
+#
+# Usage:
+#   git-ai-rebase <onto> [<branch>]
+#
+# Examples:
+#   git-ai-rebase master                    # rebase the current branch onto master
+#   git-ai-rebase master fix-some-branch    # rebase fix-some-branch onto master
+#   git-ai-rebase origin/master             # rebase onto the fetched remote master
+#
+# Undo after a successful rebase:
+#   git reset --hard <original tip printed by the script>   (or see git reflog)
+#
+# Requirements:
+#   git
+#   claude   Claude CLI (https://claude.ai/code)
+
+_print_help() {
+  awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$0"
+}
+
+case "$1" in
+  -h|--help) _print_help; exit 0 ;;
+  "") echo "fatal: missing <onto> (see --help)"; exit 1 ;;
+  -*) echo "fatal: unknown option: $1"; exit 1 ;;
+esac
+
+if [ $# -gt 2 ]; then
+  echo "fatal: too many arguments"
+  exit 1
+fi
+
+ONTO=$1
+
+if ! git rev-parse --git-dir > /dev/null 2>&1; then
+  echo "fatal: not a git repository"
+  exit 1
+fi
+
+if ! command -v claude > /dev/null 2>&1; then
+  echo "fatal: claude CLI not found"
+  exit 1
+fi
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+cd "$REPO_ROOT" || { echo "fatal: cannot cd to repo root"; exit 1; }
+
+_rebase_in_progress() {
+  [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]
+}
+
+if _rebase_in_progress; then
+  echo "fatal: a rebase is already in progress"
+  exit 1
+fi
+
+if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ] || [ -f "$(git rev-parse --git-path CHERRY_PICK_HEAD)" ]; then
+  echo "fatal: a merge or cherry-pick is in progress"
+  exit 1
+fi
+
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "fatal: you have uncommitted changes (commit or stash them first)"
+  exit 1
+fi
+
+if ! git rev-parse -q --verify "$ONTO^{commit}" > /dev/null; then
+  echo "fatal: unknown ref: $ONTO"
+  exit 1
+fi
+
+ORIG_BRANCH=$(git symbolic-ref --short -q HEAD)
+ORIG_SHA=$(git rev-parse HEAD)
+
+BRANCH=${2:-$ORIG_BRANCH}
+if [ -z "$BRANCH" ]; then
+  echo "fatal: HEAD is detached — name the branch to rebase"
+  exit 1
+fi
+
+if ! git show-ref --verify -q "refs/heads/$BRANCH"; then
+  echo "fatal: not a local branch: $BRANCH"
+  exit 1
+fi
+
+BRANCH_TIP=$(git rev-parse "refs/heads/$BRANCH")
+
+# Return to the checkout the user started from (git rebase <onto> <branch>
+# leaves <branch> checked out).
+_restore_checkout() {
+  if [ -n "$ORIG_BRANCH" ]; then
+    [ "$ORIG_BRANCH" = "$(git symbolic-ref --short -q HEAD)" ] || git switch -q "$ORIG_BRANCH"
+  else
+    git switch -q --detach "$ORIG_SHA"
+  fi
+}
+
+_fail() {
+  echo "fatal: $1"
+  if _rebase_in_progress; then
+    echo "Aborting the rebase — $BRANCH stays at ${BRANCH_TIP:0:12}."
+    git rebase --abort
+  fi
+  _restore_checkout
+  exit 1
+}
+
+trap '_fail "interrupted"' INT TERM
+
+# Never open an editor for the rebased commit messages.
+export GIT_EDITOR=true
+
+# One comma-separated value: --allowedTools is variadic and would swallow the prompt.
+ALLOWED_TOOLS='Read,Edit,Write,Grep,Glob,Bash(git add *),Bash(git rm *),Bash(git status),Bash(git status *),Bash(git diff),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git ls-files *),Bash(git merge-base *)'
+
+PROMPT_RULES='You are resolving the merge conflicts of ONE commit during a git rebase.
+The rebase has stopped and the working tree has conflicts.
+
+In a rebase the sides are swapped compared to a merge:
+- "ours" / HEAD is the branch being rebased ONTO (already contains the new base and the commits replayed so far),
+- "theirs" is the commit being replayed (shown below).
+
+Your job:
+1. Inspect the conflicting files, the replayed commit (git show REBASE_HEAD) and, where useful, the history of the base.
+2. Resolve each conflict so that the result keeps the intent of BOTH sides: the changes of the base and the change the replayed commit makes. Never simply drop one side unless the other side already contains that change.
+3. Remove every conflict marker and stage the result with git add (git rm for a file that must be deleted).
+   A file may be unmerged yet free of markers because git rerere already replayed an earlier resolution: check that it is right, then stage it.
+
+Strict rules:
+- Do NOT run git rebase (--continue, --skip, --abort), git commit, git reset, git checkout, git switch, git stash or git push. The calling script continues the rebase itself.
+- Touch only what the conflict needs.
+- If you cannot resolve a conflict with confidence, leave it unresolved (do not stage that file) and say why.
+
+Finish with a short summary of how you resolved each file.'
+
+_resolve_with_claude() {
+  local replayed step unmerged
+  replayed=$(git log -1 --format='%h %s' REBASE_HEAD 2>/dev/null)
+  unmerged=$(git diff --name-only --diff-filter=U)
+  step=""
+  if [ -f "$(git rev-parse --git-path rebase-merge/msgnum)" ]; then
+    step="[$(cat "$(git rev-parse --git-path rebase-merge/msgnum)")/$(cat "$(git rev-parse --git-path rebase-merge/end)")] "
+  fi
+
+  echo ""
+  echo "${step}Conflict in: $replayed"
+  while IFS= read -r f; do echo "  $f"; done <<< "$unmerged"
+  echo "Asking Claude to resolve it..."
+
+  claude -p \
+    --permission-mode dontAsk \
+    --allowedTools "$ALLOWED_TOOLS" \
+    -- "$PROMPT_RULES
+
+Rebasing branch: $BRANCH
+Onto: $ONTO
+Replayed commit: $replayed
+Conflicting files:
+$unmerged" < /dev/null || _fail "claude exited with an error"
+
+  if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+    _fail "Claude left unresolved conflicts: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+  fi
+  # Only markers count: whitespace errors may come from the commit itself.
+  if git diff --cached --check | grep -q 'leftover conflict marker'; then
+    git diff --cached --check | grep 'leftover conflict marker'
+    _fail "the resolution contains conflict markers"
+  fi
+}
+
+echo "Rebasing $BRANCH (${BRANCH_TIP:0:12}) onto $ONTO..."
+git rebase "$ONTO" "$BRANCH"
+
+while _rebase_in_progress; do
+  if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+    _fail "the rebase stopped without conflicts (see the git output above)"
+  fi
+
+  _resolve_with_claude
+
+  if git diff --cached --quiet; then
+    echo "The commit became empty after the resolution — skipping it."
+    git rebase --skip
+  else
+    git rebase --continue
+  fi
+done
+
+NEW_TIP=$(git rev-parse "refs/heads/$BRANCH")
+
+# Also catches a rebase that refused to start (e.g. untracked files in the way).
+if ! git merge-base --is-ancestor "$ONTO" "$BRANCH"; then
+  echo "fatal: $BRANCH does not contain $ONTO (see the git output above)"
+  [ "$NEW_TIP" = "$BRANCH_TIP" ] || echo "Restore it with: git branch -f $BRANCH $BRANCH_TIP"
+  _restore_checkout
+  exit 1
+fi
+
+_restore_checkout
+
+echo ""
+if [ "$NEW_TIP" = "$BRANCH_TIP" ]; then
+  echo "Done — $BRANCH already contains $ONTO, nothing changed."
+  exit 0
+fi
+echo "Done — $BRANCH rebased onto $ONTO: ${BRANCH_TIP:0:12} -> ${NEW_TIP:0:12}"
+echo "Review:  git range-diff $ONTO $BRANCH_TIP $BRANCH"
+echo "Undo:    git branch -f $BRANCH $BRANCH_TIP   (git reset --hard $BRANCH_TIP when it is checked out)"
