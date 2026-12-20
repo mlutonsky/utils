@@ -304,6 +304,11 @@ confirm/edit, and also sees the changelog diff as a hint) — falling back to
 commit contains only the changelog, so it is messaged `Release <version>`. Use
 `-m/--message` to set the message explicitly (and non-interactively).
 
+`--push` releases work that is already committed, typically a merged branch: it
+is `--release --committed-only` with the commit messaged `Released <tag>` (e.g.
+`Released v1.2.3`). Only `CHANGELOG.md` is committed; uncommitted changes stay
+out of both the entry and the commit.
+
 ### Usage
 
 ```
@@ -314,6 +319,7 @@ git-changelog [options]
 |--------|-------------|
 | `-r, --release` | Commit `CHANGELOG.md`, create the release tag, and push both |
 | `--no-push` | With `--release`, commit and tag locally but do not push |
+| `--push` | Release committed work: commit only `CHANGELOG.md` as `Released <tag>`, tag, push |
 | `--committed-only` | Ignore uncommitted changes; consider only committed changes |
 | `-u, --unreleased` | Update/create the `## [Unreleased]` section instead of a versioned entry; skip the bump |
 | `-m, --message <msg>` | Use `<msg>` as the release commit message (skips generation) |
@@ -332,6 +338,7 @@ git-changelog --committed-only    # consider only already-committed changes
 git-changelog --release           # bundle changes + CHANGELOG; commit msg via git-commit-msg; tag; push
 git-changelog -r -m "Add X"       # bundled release with an explicit commit message
 git-changelog --committed-only -r # CHANGELOG-only release commit (msg "Release x.y.z"), tag, push
+git-changelog --push              # CHANGELOG-only release commit (msg "Released vx.y.z"), tag, push
 git-changelog --from v3.12.0      # baseline against v3.12.0 instead of latest tag
 ```
 
