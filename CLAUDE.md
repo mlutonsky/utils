@@ -18,7 +18,7 @@ Each script is standalone, self-documenting, and follows a consistent style.
 | `git-ai-rebase` | Rebase a branch onto another; Claude resolves the conflicts of each stopped commit |
 | `git-released-in` | Report which release tag a commit was first shipped in |
 | `neon2json` | Convert NEON (Nette Object Notation) to JSON, from file or stdin |
-| `dpush` | Push files/dirs to a remote host at the same absolute path; doubles as a Nautilus script |
+| `dpush` | Push files/dirs to a remote host at the same absolute path, or into one fixed directory with `--to`; doubles as a Nautilus script |
 | `install.sh` | Install all scripts to ~/.local/bin via symlinks |
 
 ---

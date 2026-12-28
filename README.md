@@ -17,7 +17,7 @@ A collection of small shell utilities.
 | [git-ai-rebase](#git-ai-rebase) | Rebase a branch onto another and let Claude resolve the conflicts |
 | [git-released-in](#git-released-in) | Report which release tag a commit was first shipped in |
 | [neon2json](#neon2json) | Convert NEON (Nette Object Notation) to JSON, for LLMs and tools that don't speak NEON |
-| [dpush](#dpush) | Push files and directories to a remote host at the same absolute path, from the shell or the file manager |
+| [dpush](#dpush) | Push files and directories to a remote host, at the same absolute path or into one fixed directory, from the shell or the file manager |
 
 ---
 
@@ -569,16 +569,42 @@ Paths must live under your home directory. Items are grouped by their parent
 directory, so pushing several files from the same folder costs a single rsync
 run.
 
+### One fixed destination
+
+With `--to <remote-dir>` the mirroring is dropped and everything lands flat in
+that one remote directory — the handy way to shove a few files at a scratch
+folder. A relative directory resolves against the remote home, so
+`--to tmp` means `~/tmp` over there:
+
+```sh
+dpush --to tmp dump.sql backup.tar.gz
+```
+
+Local paths are unrestricted in this mode: nothing outside the given directory
+can be written any more, so the home-directory rule does not apply. Two files
+of the same name from different folders collide, and the second one wins.
+
+### Nautilus integration
+
 Beyond the shell, it doubles as a **Nautilus script**: run
 `dpush --install-nautilus` once and the selection is uploaded from the
 right-click menu, with the result reported as a desktop notification and the
 full rsync output appended to `~/.cache/dpush.log`.
 
+A menu entry cannot carry arguments, so each one is a small generated wrapper
+around this script rather than a symlink. Run the installer once per
+destination to get an entry for each:
+
+```sh
+dpush --install-nautilus            # "Upload to devel"
+dpush --to tmp --install-nautilus   # "Upload to devel (tmp)"
+```
+
 ### Usage
 
 ```
-dpush [-n|--dry-run] <path>...
-dpush --install-nautilus
+dpush [-n|--dry-run] [--to <remote-dir>] <path>...
+dpush [--to <remote-dir>] --install-nautilus
 dpush -h | --help
 ```
 
@@ -598,10 +624,12 @@ a file you picked by hand is never silently skipped.
 ### Examples
 
 ```sh
-dpush app/model/User.php        # push a single file
-dpush app/model                 # push a whole directory
-dpush -n app/model              # dry run, changes nothing on either side
-dpush --install-nautilus        # right-click > Scripts > Upload to devel
+dpush app/model/User.php          # push a single file
+dpush app/model                   # push a whole directory
+dpush -n app/model                # dry run, changes nothing on either side
+dpush --to tmp dump.sql           # drop it in ~/tmp on the remote
+dpush --install-nautilus          # right-click > Scripts > Upload to devel
+dpush --to tmp --install-nautilus # the same, for ~/tmp
 ```
 
 ### Requirements
@@ -614,7 +642,8 @@ dpush --install-nautilus        # right-click > Scripts > Upload to devel
 ```sh
 ln -s "$PWD/dpush" ~/.local/bin/dpush
 echo 'DPUSH_HOST=devel.example.com' > ~/.config/dpush.conf
-dpush --install-nautilus        # optional, GNOME Files only
+dpush --install-nautilus          # optional, GNOME Files only
+dpush --to tmp --install-nautilus # optional, a second entry for ~/tmp
 ```
 
 ---
