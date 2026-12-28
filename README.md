@@ -385,9 +385,16 @@ ln -s "$PWD/git-changelog" ~/.local/bin/git-changelog
 **Rebase a branch onto another and let Claude resolve the conflicts.**
 
 The script runs the rebase itself and calls Claude only when a commit stops on
-conflicts. Claude runs headless (`claude -p`) for that one commit. It may read and
-edit files, run `git add`/`git rm` and read-only git commands, and nothing else:
-it cannot continue, skip or abort the rebase, commit, reset or push.
+conflicts. Claude runs headless (`claude -p --restricted`) for that one commit. It
+may read and edit files inside the working tree, run `git add`/`git rm` and
+read-only commands, and nothing else: it cannot continue, skip or abort the
+rebase, commit, reset or push. Your Claude settings, their permissions included,
+and MCP servers are not loaded. Edits to `.git` and tool configuration (such as
+`.claude/`) are refused, so a conflict there ends in an aborted rebase.
+
+The commands also run in Claude Code's sandbox, without network access. On Linux it
+needs `bubblewrap` and `socat`; when they are missing, Claude prints a warning and
+only the permissions above apply.
 
 After each resolution the script checks that no unmerged paths and no conflict
 markers are left, then continues. A commit that becomes empty after the
@@ -436,7 +443,8 @@ Undo:    git branch -f feature 11c11d27a112…
 ### Requirements
 
 - `git`
-- `claude` — Claude CLI (`npm install -g @anthropic-ai/claude-code` or see [claude.ai/code](https://claude.ai/code))
+- `claude` — Claude CLI with `--restricted` (`npm install -g @anthropic-ai/claude-code` or see [claude.ai/code](https://claude.ai/code))
+- `bubblewrap`, `socat` — optional, for the sandbox on Linux
 
 ### Install
 
